@@ -39,7 +39,53 @@ function buildDashboardData(ss) {
   const data = computeAll(apps, monthly26, monthly25, s25ytdMap);
   data.latestMonth = readLatestMonthByApp(ss);    // ← NEW: per-app breakdown of the latest month
   data.monthlyByApp = readMonthlyByApp(ss);       // ← NEW 2026-10-01: per-app, every month
+  data.usage = readUsage(ss);                     // ← NEW 2026-12-07: active users per app
   return data;
+}
+
+// ── Active users per app, from the "Apps" tab ───────────────────────────
+//   REVISION 2026-12-07: feeds the dashboard's Usage & Active Users section.
+//   Cols P:S are written daily by the 1Password + Google usage feed
+//   (onepassword-events/sync_binder.py); T:V are formulas on the tab.
+//   Only apps still paid for (status not Cancelled) and in SaaS scope.
+function readUsage(ss) {
+  const sheet = ss.getSheetByName('Apps');
+  if (!sheet) return { apps: [] };
+  const values = sheet.getDataRange().getValues();
+  const h = values[0].map(function (x) { return String(x).trim(); });
+  const col = function (name) { return h.indexOf(name); };
+  const C = {
+    name: col('App'), dept: col('Department'), status: col('Status'), seats: col('Seats paid'),
+    scope: col('In SaaS scope'), a30: col('Active users 30d'), a90: col('Active users 90d'),
+    last: col('Last used'), source: col('Usage source'), month: col('Latest month $'),
+    perUser: col('$ per active user'), flag: col('Usage flag')
+  };
+  const tz = ss.getSpreadsheetTimeZone();
+  const num = function (v) { return v === '' || v === null || v === undefined ? null : parseAmt(v); };
+  const apps = [];
+  for (let i = 1; i < values.length; i++) {
+    const r = values[i];
+    const name = String(r[C.name] || '').trim();
+    if (!name) continue;
+    const status = String(r[C.status] || '').trim();
+    if (status === 'Cancelled' || String(r[C.scope] || '').trim() !== 'Yes') continue;
+    const dept = String(r[C.dept] || '').trim();
+    const last = r[C.last];
+    apps.push({
+      name: name,
+      dept: dept === 'Ops' ? 'Operations' : (dept || 'Other'),
+      status: status,
+      seats: num(r[C.seats]),
+      a30: num(r[C.a30]),
+      a90: num(r[C.a90]),
+      last: last instanceof Date ? Utilities.formatDate(last, tz, 'yyyy-MM-dd') : String(last || ''),
+      source: String(r[C.source] || '').trim(),
+      month: round2(parseAmt(r[C.month])),
+      perUser: num(r[C.perUser]) === null ? null : round2(parseAmt(r[C.perUser])),
+      flag: String(r[C.flag] || '').trim()
+    });
+  }
+  return { apps: apps };
 }
 
 // ── Read per-app spend for the latest month with data, from "Monthly Spend" ──

@@ -349,6 +349,27 @@
     #mbTable .mb-zero { color: var(--slate-300); }
     #mbTable .mb-up { color: var(--red); font-weight: 600; }
     #mbTable .mb-down { color: var(--green); font-weight: 600; }
+    /* Usage & active users */
+    .save-card.red {
+      background: linear-gradient(135deg, var(--red-bg), #fee2e2);
+      border-color: #fecaca;
+    }
+    .save-card.red .save-label { color: var(--red); }
+    .save-card.slate {
+      background: linear-gradient(135deg, var(--slate-50), var(--slate-100));
+      border-color: var(--slate-300);
+    }
+    .save-card.slate .save-label { color: var(--slate-500); }
+    .usage-row { grid-template-columns: repeat(4, 1fr); }
+    @media (max-width: 900px) { .usage-row { grid-template-columns: repeat(2, 1fr); } }
+    #usTable th.num { text-align: right; }
+    #usTable td { white-space: nowrap; }
+    .us-muted { color: var(--slate-300); }
+    .flag-keep   { background: var(--green-bg);  color: var(--green); }
+    .flag-review { background: var(--amber-bg);  color: var(--amber); }
+    .flag-idle   { background: var(--red-bg);    color: var(--red); }
+    .flag-nodata { background: var(--slate-100); color: var(--slate-500); }
+    .status-badge.flag { text-transform: none; letter-spacing: 0; }
     td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
     td.savings-pos { color: var(--green); text-align: right; font-weight: 600; }
     td.savings-neg { color: var(--red); text-align: right; font-weight: 600; }
@@ -619,6 +640,69 @@
   </div>
   </div>
 
+  <!-- ═══════════════════════════════════════════════ USAGE & ACTIVE USERS -->
+  <div id="us-section" style="display:none">
+  <div class="section-title">Usage &amp; Active Users</div>
+  <div class="savings-row usage-row">
+    <div class="save-card green">
+      <div class="save-label">In Use</div>
+      <div class="save-value" id="us-keep">—</div>
+      <div class="save-sub" id="us-keep-sub">—</div>
+    </div>
+    <div class="save-card amber">
+      <div class="save-label">Review</div>
+      <div class="save-value" id="us-review">—</div>
+      <div class="save-sub" id="us-review-sub">—</div>
+    </div>
+    <div class="save-card red">
+      <div class="save-label">No Logins in 30 Days</div>
+      <div class="save-value" id="us-idle">—</div>
+      <div class="save-sub" id="us-idle-sub">—</div>
+    </div>
+    <div class="save-card slate">
+      <div class="save-label">No Usage Data Yet</div>
+      <div class="save-value" id="us-nodata">—</div>
+      <div class="save-sub" id="us-nodata-sub">—</div>
+    </div>
+  </div>
+  <div class="table-card" style="margin-bottom:24px">
+    <div class="table-controls">
+      <input type="text" class="search-input" id="usSearch" placeholder="🔍  Search by application name…" oninput="renderUsage()" />
+      <select class="filter-select" id="usDept" onchange="renderUsage()">
+        <option value="">All Departments</option>
+      </select>
+      <select class="filter-select" id="usFlag" onchange="renderUsage()">
+        <option value="">All usage flags</option>
+        <option value="idle">No logins in 30 days</option>
+        <option value="review">Review</option>
+        <option value="keep">In use</option>
+        <option value="nodata">No usage data</option>
+      </select>
+    </div>
+    <div class="table-wrap">
+      <table id="usTable">
+        <thead><tr>
+          <th>Application</th>
+          <th>Department</th>
+          <th class="num">Latest Month</th>
+          <th class="num">Seats Paid</th>
+          <th class="num">Active 30d</th>
+          <th class="num">Active 90d</th>
+          <th>Last Used</th>
+          <th class="num">$ / Active User</th>
+          <th>Source</th>
+          <th>Flag</th>
+        </tr></thead>
+        <tbody id="usBody"></tbody>
+      </table>
+    </div>
+    <div class="table-footer">
+      <span id="usCount">—</span>
+      <span>Active user = opened the app's login in 1Password or signed in with Google · updated daily</span>
+    </div>
+  </div>
+  </div>
+
   <!-- ═══════════════════════════════════════════════ APP TABLE -->
   <div class="section-title">All Applications — Searchable &amp; Filterable</div>
   <div class="table-card">
@@ -868,6 +952,7 @@ async function loadDashboard() {
   buildTop5Chart(d.top5_26 || []);
   buildLatestMonthChart(d.latestMonth);
   initMonthlyBreakdown(d.monthlyByApp);
+  initUsage(d.usage);
 
   // ── Table ─────────────────────────────────────────────────────────
   filterTable();
@@ -1302,6 +1387,71 @@ function renderMonthlyBreakdown() {
   document.getElementById('mbBody').innerHTML = html ||
     `<tr><td colspan="${n + 3}" style="text-align:center;color:var(--slate-500)">No applications match your filters.</td></tr>`;
   document.getElementById('mbCount').textContent = rows.length + (rows.length === 1 ? ' app · ' : ' apps · ') + depts.length + (depts.length === 1 ? ' department' : ' departments');
+}
+
+// ═══════════════════════════════════════════════════ USAGE & ACTIVE USERS
+let usData = null;
+const US_ORDER = { idle: 0, review: 1, nodata: 2, keep: 3 };
+
+function usGroup(flag) {
+  if (flag === 'Keep') return 'keep';
+  if (/^(Review|Reduce)/.test(flag)) return 'review';
+  if (/^(Check - 0|Cancel)/.test(flag)) return 'idle';
+  return 'nodata';
+}
+
+function esc(t) {
+  return String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function initUsage(u) {
+  if (!u || !u.apps || !u.apps.length) return;
+  usData = u.apps.map(a => Object.assign({}, a, { group: usGroup(a.flag) }));
+
+  const by = g => usData.filter(a => a.group === g);
+  const spend = list => list.reduce((s, a) => s + (a.month || 0), 0);
+  const card = (id, list, sub) => {
+    document.getElementById(id).textContent = list.length + (list.length === 1 ? ' app' : ' apps');
+    document.getElementById(id + '-sub').textContent = fmt(spend(list)) + '/mo · ' + sub;
+  };
+  card('us-keep', by('keep'), '2+ active users in the last 30 days');
+  card('us-review', by('review'), '1 active user, or under half the seats used');
+  card('us-idle', by('idle'), 'no one opened it in 30 days');
+  card('us-nodata', by('nodata'), 'login not in 1Password or Google');
+
+  const sel = document.getElementById('usDept');
+  [...new Set(usData.map(a => a.dept))]
+    .sort((a, b) => (DEPT_ORDER.indexOf(a) + 1 || 99) - (DEPT_ORDER.indexOf(b) + 1 || 99))
+    .forEach(d => { const o = document.createElement('option'); o.value = d; o.textContent = d; sel.appendChild(o); });
+
+  document.getElementById('us-section').style.display = '';
+  renderUsage();
+}
+
+function renderUsage() {
+  if (!usData) return;
+  const q  = document.getElementById('usSearch').value.trim().toLowerCase();
+  const dp = document.getElementById('usDept').value;
+  const fg = document.getElementById('usFlag').value;
+  const dash = '<span class="us-muted">—</span>';
+  const n = v => (v === null || v === undefined || v === '') ? dash : v;
+  const rows = usData
+    .filter(a => (!dp || a.dept === dp) && (!fg || a.group === fg) && (!q || a.name.toLowerCase().includes(q)))
+    .sort((a, b) => US_ORDER[a.group] - US_ORDER[b.group] || (b.month || 0) - (a.month || 0));
+  document.getElementById('usBody').innerHTML = rows.map(a => `<tr>
+      <td><strong>${esc(a.name)}</strong></td>
+      <td><span class="dept-chip">${esc(a.dept)}</span></td>
+      <td class="num">${a.month ? fmt(a.month) : dash}</td>
+      <td class="num">${n(a.seats)}</td>
+      <td class="num">${n(a.a30)}</td>
+      <td class="num">${n(a.a90)}</td>
+      <td>${a.last ? esc(a.last) : dash}</td>
+      <td class="num">${a.perUser ? fmt(a.perUser) : dash}</td>
+      <td style="font-size:.74rem;color:var(--slate-500)">${a.source ? esc(a.source) : dash}</td>
+      <td><span class="status-badge flag flag-${a.group}">${esc((a.flag || 'Needs data').replace(/\s*\(.*\)$/, ''))}</span></td>
+    </tr>`).join('') ||
+    '<tr><td colspan="10" style="text-align:center;color:var(--slate-500)">No applications match your filters.</td></tr>';
+  document.getElementById('usCount').textContent = rows.length + ' of ' + usData.length + ' paid apps';
 }
 
 loadDashboard();
